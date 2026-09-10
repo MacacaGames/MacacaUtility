@@ -12,10 +12,31 @@ public class UI_CurrencyTrace : PoolableObject
         currencyImage.sprite = img;
     }
 
+    private CoroutineManager _traceRunner;
+    private Coroutine _trace;
+
     public void StartTrace(Vector3 targetPos, System.Action onEnd)
     {
-        CoroutineManager.Instance.StartCoroutine(TraceTask(targetPos, onEnd));
+        StopTrace();
+        _traceRunner = CoroutineManager.Instance;
+        _trace = _traceRunner.StartCoroutine(TraceTask(targetPos, onEnd, LeaseGeneration));
     }
+
+    private void StopTrace()
+    {
+        if (_traceRunner != null && _trace != null)
+            _traceRunner.StopCoroutine(_trace);
+        _traceRunner = null;
+        _trace = null;
+    }
+
+    public override void OnRecovery()
+    {
+        StopTrace();
+        base.OnRecovery();
+    }
+
+    private void OnDestroy() => StopTrace();
 
     [SerializeField]
     float explodeDistance = 2.5f;
@@ -31,7 +52,7 @@ public class UI_CurrencyTrace : PoolableObject
     [SerializeField]
     EaseStyle suckEase = EaseStyle.SineEaseInOut;
 
-    IEnumerator TraceTask(Vector3 targetPos, System.Action onEnd )
+    IEnumerator TraceTask(Vector3 targetPos, System.Action onEnd, ulong generation)
     {
         Vector3 explodeOffset = GetRandomExplodeOffset();
         var startPos = transformCache.position;
@@ -39,14 +60,21 @@ public class UI_CurrencyTrace : PoolableObject
 
         yield return EaseUtility.To(startPos, explodePos, explodeTime, explodeEase, pos =>
         {
-            transformCache.position = pos;
+            if (IsCurrentLease(generation))
+                transformCache.position = pos;
         });
         
         yield return EaseUtility.To(explodePos, targetPos, suckTime, suckEase, pos =>
         {
-            transformCache.position = pos;
+            if (IsCurrentLease(generation))
+                transformCache.position = pos;
         });
-        onEnd?.Invoke();
+        if (IsCurrentLease(generation))
+        {
+            _trace = null;
+            _traceRunner = null;
+            onEnd?.Invoke();
+        }
     }
 
     Vector3 GetRandomExplodeOffset()

@@ -1,15 +1,16 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 
 public class ObjectPoolManager : UnitySingleton<ObjectPoolManager>
 {
+    private static bool _isDestroyingPools;
     static Dictionary<int, nObjectPool> PoolDict = new Dictionary<int, nObjectPool>();
 
     public static nObjectPool GetObjectPool(PoolableObject poolableObject, int defaultSize = DEFAULT_POOL_SIZE)
     {
-        if (poolableObject == null)
+        if (poolableObject == null || _isDestroyingPools)
             return null;
 
         int poolKey = poolableObject.poolKey;
@@ -21,8 +22,11 @@ public class ObjectPoolManager : UnitySingleton<ObjectPoolManager>
         nObjectPool poolDictCache;
         bool isHasPool = PoolDict.TryGetValue(poolKey, out poolDictCache);
 
-        if (!isHasPool)
+        if (!isHasPool || poolDictCache == null || poolDictCache.IsDisposed)
         {
+            if (poolableObject.poolKey != 0)
+                return null;
+            PoolDict.Remove(poolKey);
             poolDictCache = CreateNewObjectPool(poolableObject, defaultSize);
         }
 
@@ -43,7 +47,7 @@ public class ObjectPoolManager : UnitySingleton<ObjectPoolManager>
         if (poolKey == 0)
             poolKey = poolableObject.GetInstanceID();
 
-        return PoolDict.TryGetValue(poolKey, out pool) && pool != null;
+        return PoolDict.TryGetValue(poolKey, out pool) && pool != null && !pool.IsDisposed;
     }
 
     public static PoolableObject GetObject(PoolableObject poolableObject, Vector3 pos, Quaternion rot, Transform parent = null)
@@ -59,7 +63,7 @@ public class ObjectPoolManager : UnitySingleton<ObjectPoolManager>
 
     public static T GetObject<T>(PoolableObject poolableObject, Transform parent = null) where T : Component
     {
-        if (poolableObject == null)
+        if (poolableObject == null || _isDestroyingPools)
             return null;
 
         var transformCache = poolableObject.transformCache;
@@ -98,15 +102,25 @@ public class ObjectPoolManager : UnitySingleton<ObjectPoolManager>
     /// 銷毀所有池中的閒置物件並清空池字典，真正釋放記憶體。
     /// 應在戰鬥結束等重大場景轉換時呼叫。
     /// </summary>
-    public static void DestroyAllPools()
+    public static IReadOnlyList<UnityEngine.Object> DestroyAllPools()
     {
-        foreach (var pool in PoolDict.Values)
+        var pending = new List<UnityEngine.Object>();
+        if (_isDestroyingPools)
+            return pending;
+        _isDestroyingPools = true;
+        var pools = new List<nObjectPool>(PoolDict.Values);
+        PoolDict.Clear(); // Detach before callbacks can attempt recovery.
+        try
         {
-            if (pool != null)
-                pool.DestroyAll();
+            foreach (var pool in pools)
+                if (pool != null)
+                    pending.AddRange(pool.DestroyAll());
         }
-        PoolDict.Clear();
-        Debug.Log("[PoolManager] DestroyAllPools completed.");
+        finally
+        {
+            _isDestroyingPools = false;
+        }
+        return pending;
     }
 
     const int DEFAULT_POOL_SIZE = 3;

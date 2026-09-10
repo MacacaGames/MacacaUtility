@@ -1,9 +1,36 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
 public class PoolableObject : TransformCacheBase
 {
+    private nObjectPool _leasePool;
+    private bool _leaseActive;
+    public ulong LeaseGeneration { get; private set; }
+
+    internal void BeginLease(nObjectPool pool)
+    {
+        _leasePool = pool;
+        _leaseActive = true;
+        LeaseGeneration++;
+    }
+
+    internal void EndLease()
+    {
+        _leaseActive = false;
+        LeaseGeneration++;
+    }
+
+    public bool IsCurrentLease(ulong generation)
+        => this != null && _leaseActive && LeaseGeneration == generation &&
+           _leasePool != null && !_leasePool.IsDisposed;
+
+    public void RecoverLease(ulong generation)
+    {
+        if (IsCurrentLease(generation))
+            RecoverSelf();
+    }
+
     public int poolKey { get; private set; }
 
     public void SetPoolKey(int key)
@@ -13,7 +40,7 @@ public class PoolableObject : TransformCacheBase
 
     public virtual void RecoverSelf()
     {
-        if (this == null)
+        if (this == null || (poolKey != 0 && !_leaseActive))
             return;
 
         if (ObjectPoolManager.TryGetExistingObjectPool(this, out var pool))
@@ -30,7 +57,7 @@ public class PoolableObject : TransformCacheBase
     }
     public virtual void RecoverSelf(float delay)
     {
-        if (this == null)
+        if (this == null || (poolKey != 0 && !_leaseActive))
             return;
 
         if (ObjectPoolManager.TryGetExistingObjectPool(this, out var pool))
