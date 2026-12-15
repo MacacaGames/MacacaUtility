@@ -3,10 +3,6 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 
-#if ODIN_INSPECTOR
-using Sirenix.OdinInspector;
-#endif
-
 namespace MacacaGames
 {
     [CreateAssetMenu]
@@ -15,27 +11,12 @@ namespace MacacaGames
         public Color addHighlightedColor = new Color(0.05f, 0.05f, 0.05f, 0f);
         public Color addPressedColor = new Color(0.1f, 0.1f, 0.1f, 0f);
 
-        const string Main_Gradient_Color = "Main Gradient Color";
-
-        [Header(Main_Gradient_Color)]
-#if ODIN_INSPECTOR
-        [FoldoutGroup(Main_Gradient_Color)]
-#endif
         public Color normalColorV1;
 
-#if ODIN_INSPECTOR
-        [FoldoutGroup(Main_Gradient_Color)]
-#endif
         public Color normalColorV2;
 
-#if ODIN_INSPECTOR
-        [FoldoutGroup(Main_Gradient_Color)]
-#endif
         public Color disabledColorV1;
 
-#if ODIN_INSPECTOR
-        [FoldoutGroup(Main_Gradient_Color)]
-#endif
         public Color disabledColorV2;
 
         public Color highlightedColorV1
@@ -81,15 +62,8 @@ namespace MacacaGames
             }
         }
 
-        const string Shadow_Image_Color = "Shadow Image Color";
-#if ODIN_INSPECTOR
-        [FoldoutGroup(Shadow_Image_Color)]
-#endif
         public Color shadowNormalColor;
 
-#if ODIN_INSPECTOR
-        [FoldoutGroup(Shadow_Image_Color)]
-#endif
         public Color shadowDisabledColor;
 
         public Color shadowHighlightedColor
