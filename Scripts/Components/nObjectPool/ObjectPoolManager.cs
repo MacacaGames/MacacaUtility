@@ -1,53 +1,70 @@
-using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.UI;
 
 public class ObjectPoolManager : UnitySingleton<ObjectPoolManager>
 {
     private static bool _isDestroyingPools;
-    static Dictionary<int, nObjectPool> PoolDict = new Dictionary<int, nObjectPool>();
+    // Source identity never crosses the public API. Zero means "not assigned".
+    private static readonly Dictionary<PoolableObject, nObjectPool> PoolsBySource =
+        new Dictionary<PoolableObject, nObjectPool>();
+    private static readonly Dictionary<int, nObjectPool> PoolDict = new Dictionary<int, nObjectPool>();
+    private static int _nextPoolKey;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetRegistry()
+    {
+        PoolDict.Clear();
+        PoolsBySource.Clear();
+        _isDestroyingPools = false;
+        // Keep the high-water mark when domain reload is disabled. Never recycle a stale key.
+    }
+
+    internal static int AllocatePoolKey() => checked(++_nextPoolKey);
+
+    internal static void Register(PoolableObject source, nObjectPool pool)
+    {
+        PoolsBySource[source] = pool;
+        PoolDict.Add(pool.poolKey, pool);
+    }
+
+    internal static void Unregister(PoolableObject source, nObjectPool pool)
+    {
+        // Unity's destroyed objects compare equal to null but can still be dictionary keys.
+        if (!ReferenceEquals(source, null) && PoolsBySource.TryGetValue(source, out var current)
+            && ReferenceEquals(current, pool))
+            PoolsBySource.Remove(source);
+        if (PoolDict.TryGetValue(pool.poolKey, out current) && ReferenceEquals(current, pool))
+            PoolDict.Remove(pool.poolKey);
+    }
 
     public static nObjectPool GetObjectPool(PoolableObject poolableObject, int defaultSize = DEFAULT_POOL_SIZE)
     {
         if (poolableObject == null || _isDestroyingPools)
             return null;
-
-        int poolKey = poolableObject.poolKey;
-        if (poolableObject.gameObject.scene.name == null)
-        {
-            poolKey = poolableObject.GetInstanceID();
-        }
-
-        nObjectPool poolDictCache;
-        bool isHasPool = PoolDict.TryGetValue(poolKey, out poolDictCache);
-
-        if (!isHasPool || poolDictCache == null || poolDictCache.IsDisposed)
-        {
-            if (poolableObject.poolKey != 0)
-                return null;
-            PoolDict.Remove(poolKey);
-            poolDictCache = CreateNewObjectPool(poolableObject, defaultSize);
-        }
-
-        return poolDictCache;
+        if (TryGetExistingObjectPool(poolableObject, out var pool))
+            return pool;
+        if (poolableObject.HasOwner || poolableObject.poolKey != 0)
+            return null;
+        return CreateNewObjectPool(poolableObject, defaultSize);
     }
 
-    /// <summary>
-    /// Returns an existing pool without creating a replacement. Recovery paths use this
-    /// after a pool teardown so delayed callbacks cannot recreate pools from stale objects.
-    /// </summary>
+    /// <summary>Look up an owner, legacy key or source without creating a pool.</summary>
     public static bool TryGetExistingObjectPool(PoolableObject poolableObject, out nObjectPool pool)
     {
         pool = null;
-        if (poolableObject == null)
+        if (poolableObject == null || _isDestroyingPools)
             return false;
+        if (poolableObject.HasOwner)
+            pool = poolableObject.Owner;
+        else if (poolableObject.poolKey != 0)
+            PoolDict.TryGetValue(poolableObject.poolKey, out pool);
+        else
+            PoolsBySource.TryGetValue(poolableObject, out pool);
 
-        int poolKey = poolableObject.poolKey;
-        if (poolKey == 0)
-            poolKey = poolableObject.GetInstanceID();
-
-        return PoolDict.TryGetValue(poolKey, out pool) && pool != null && !pool.IsDisposed;
+        if (pool != null && !pool.IsDisposed)
+            return true;
+        pool = null;
+        return false;
     }
 
     public static PoolableObject GetObject(PoolableObject poolableObject, Vector3 pos, Quaternion rot, Transform parent = null)
@@ -73,7 +90,7 @@ public class ObjectPoolManager : UnitySingleton<ObjectPoolManager>
 
     public static void RecoveryAllPools()
     {
-        foreach (var pool in PoolDict.Values)
+        foreach (var pool in new List<nObjectPool>(PoolDict.Values))
         {
             if (pool != null)
                 pool.RecoveryAll();
@@ -88,7 +105,7 @@ public class ObjectPoolManager : UnitySingleton<ObjectPoolManager>
     public static int DestroyIdleObjectsInAllPools()
     {
         int destroyedCount = 0;
-        foreach (var pool in PoolDict.Values)
+        foreach (var pool in new List<nObjectPool>(PoolDict.Values))
         {
             if (pool != null)
                 destroyedCount += pool.DestroyIdleObjects();
@@ -109,7 +126,8 @@ public class ObjectPoolManager : UnitySingleton<ObjectPoolManager>
             return pending;
         _isDestroyingPools = true;
         var pools = new List<nObjectPool>(PoolDict.Values);
-        PoolDict.Clear(); // Detach before callbacks can attempt recovery.
+        PoolDict.Clear(); // Detach both indexes before callbacks can attempt recovery.
+        PoolsBySource.Clear();
         try
         {
             foreach (var pool in pools)
@@ -127,9 +145,18 @@ public class ObjectPoolManager : UnitySingleton<ObjectPoolManager>
     static nObjectPool CreateNewObjectPool(PoolableObject refIPoolable, int size = DEFAULT_POOL_SIZE)
     {
         nObjectPool pool = Instance.gameObject.AddComponent<nObjectPool>();
-        pool.Init(refIPoolable, size);
+        try
+        {
+            pool.InitManaged(refIPoolable, size);
+        }
+        catch
+        {
+            pool.DestroyAll();
+            throw;
+        }
+        if (pool == null || pool.IsDisposed)
+            return null;
         Debug.LogFormat("[PoolManager][CreateNewPool] 創建新池: {0}", pool.poolKey);
-        PoolDict.Add(pool.poolKey, pool);
         return pool;
     }
 }

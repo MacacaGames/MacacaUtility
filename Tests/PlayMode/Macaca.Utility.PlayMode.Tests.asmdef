@@ -1,0 +1,5 @@
+{
+    "name": "Macaca.Utility.PlayMode.Tests",
+    "references": ["Macaca.Utility", "UnityEngine.UI"],
+    "optionalUnityReferences": ["TestAssemblies"]
+}

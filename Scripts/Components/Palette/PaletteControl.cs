@@ -17,11 +17,11 @@ namespace MacacaGames
 
         [SerializeField]
         SelectablePalette palette;
-        int lastPaletteInstanceId;
+        SelectablePalette lastPalette;
         public void SetPalette(SelectablePalette _palette)
         {
             palette = _palette;
-            OnSelectionStateChagne(currentSelectionState);
+            RefreshPalette();
         }
 
         [SerializeField]
@@ -36,20 +36,19 @@ namespace MacacaGames
 
         void Update()
         {
-            if (lastSelectionState != currentSelectionState)
-            {
-                lastSelectionState = currentSelectionState;
-                OnSelectionStateChagne(currentSelectionState);
-            }
-            if (lastPaletteInstanceId != palette.GetInstanceID())
-            {
-                lastPaletteInstanceId = palette.GetInstanceID();
-                OnSelectionStateChagne(currentSelectionState);
-            }
+            if (selectable != null && (lastPalette != palette || lastSelectionState != currentSelectionState))
+                RefreshPalette();
         }
 
-        void OnSelectionStateChagne(SelectionState state)
+        void RefreshPalette()
         {
+            if (selectable == null)
+                return;
+            lastPalette = palette;
+            lastSelectionState = currentSelectionState;
+            if (palette == null)
+                return;
+            var state = lastSelectionState;
             SelectablePalette.PaletteSet paletteSet;
             switch (state)
             {
@@ -125,7 +124,7 @@ namespace MacacaGames
         void OnEnable()
         {
             isPointerDown = false;
-            OnSelectionStateChagne(currentSelectionState);
+            RefreshPalette();
         }
 
         void OnDisable()

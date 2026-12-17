@@ -45,18 +45,33 @@ public class nObjectPool : MonoBehaviour
 
     public void Init(PoolableObject obj, int size, int max = 20)
     {
+        Initialize(obj, size, max, false);
+    }
+
+    internal void InitManaged(PoolableObject source, int size)
+    {
+        Initialize(source, size, 20, true);
+    }
+
+    private void Initialize(PoolableObject obj, int size, int max, bool managed)
+    {
         if (_initialized || IsDisposed)
             return;
+        if (obj == null)
+            throw new ArgumentNullException(nameof(obj));
         _initialized = true;
         poolableObject = obj;
         initailSize = size;
         maxSize = max;
 
-        poolKey = poolableObject.GetInstanceID();
+        poolKey = ObjectPoolManager.AllocatePoolKey();
         poolRoot = new GameObject("Pool_" + obj.name + "_" + poolKey);
         poolRoot.transform.SetParent(transform, stayTransform);
         poolRoot.SetActive(false);
-        for (int cnt = 0; cnt < initailSize; cnt++)
+        // Register before prewarming: OnRecovery is allowed to look up the source.
+        if (managed)
+            ObjectPoolManager.Register(obj, this);
+        for (int cnt = 0; cnt < initailSize && !IsDisposed; cnt++)
         {
             PoolableObject newOne = NewOne();
             newOne.BeginLease(this);
@@ -79,7 +94,11 @@ public class nObjectPool : MonoBehaviour
             poolableObject = m_pool.Dequeue();
 
         if (poolableObject == null)
+        {
+            if (this.poolableObject == null)
+                return null;
             poolableObject = NewOne();
+        }
 
         GameObject poolableObj = poolableObject.gameObject;
         Transform poolableTransform = poolableObj.transform;
@@ -102,8 +121,19 @@ public class nObjectPool : MonoBehaviour
         newOne.gameObject.SetActive(false);
         _instances.RemoveAll(instance => instance == null);
         _instances.Add(newOne);
-        newOne.SetPoolKey(poolKey);
+        newOne.BindPool(this);
         return newOne;
+    }
+
+    private bool TryAdopt(PoolableObject instance)
+    {
+        if (!instance.gameObject.scene.IsValid() || instance.HasOwner || (instance.poolKey != 0 && instance.poolKey != poolKey))
+            return false;
+        if (ObjectPoolManager.TryGetExistingObjectPool(instance, out var existing) && existing != this)
+            return false;
+        instance.BindPool(this);
+        _instances.Add(instance);
+        return true;
     }
 
     public void Recovery(PoolableObject poolableObject)
@@ -112,13 +142,8 @@ public class nObjectPool : MonoBehaviour
             return;
 
         // Legacy scene-authored objects may join a pool on their first return.
-        if (!m_pool_using.Remove(poolableObject))
-        {
-            if (poolableObject.poolKey != 0)
-                return;
-            poolableObject.SetPoolKey(poolKey);
-            _instances.Add(poolableObject);
-        }
+        if (!m_pool_using.Remove(poolableObject) && !TryAdopt(poolableObject))
+            return;
         CancelDelayedRecovery(poolableObject);
         poolableObject.EndLease(); // Invalidate before any user callback or OnDisable.
         try { poolableObject.OnRecovery(); }
@@ -140,12 +165,12 @@ public class nObjectPool : MonoBehaviour
         if (IsDisposed || poolableObject == null || poolRoot == null)
             return;
         // A scene-authored object has not been borrowed yet; adopt it before scheduling.
-        if (poolableObject.poolKey == 0)
+        if (!m_pool_using.Contains(poolableObject))
         {
-            poolableObject.SetPoolKey(poolKey);
+            if (!TryAdopt(poolableObject))
+                return;
             poolableObject.BeginLease(this);
             m_pool_using.Add(poolableObject);
-            _instances.Add(poolableObject);
         }
         if (!_delayedRecoveries.TryGetValue(poolableObject, out var jobs))
             _delayedRecoveries[poolableObject] = jobs = new List<Coroutine>();
@@ -224,6 +249,7 @@ public class nObjectPool : MonoBehaviour
         if (IsDisposed)
             return pending;
         IsDisposed = true;
+        ObjectPoolManager.Unregister(poolableObject, this);
         StopAllCoroutines(); // This component owns only pool recovery jobs.
         _delayedRecoveries.Clear();
         foreach (var instance in _instances.ToArray())
@@ -252,6 +278,15 @@ public class nObjectPool : MonoBehaviour
         pending.Add(this);
         Destroy(this);
         return pending;
+    }
+
+    private void OnDestroy()
+    {
+        if (!IsDisposed)
+        {
+            IsDisposed = true;
+            ObjectPoolManager.Unregister(poolableObject, this);
+        }
     }
 
     public int Count()

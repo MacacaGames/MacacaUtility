@@ -1,16 +1,23 @@
-using System.Collections;
-using System.Collections.Generic;
 using UnityEngine;
 
 public class PoolableObject : TransformCacheBase
 {
-    private nObjectPool _leasePool;
+    [System.NonSerialized] private nObjectPool _leasePool;
+    internal nObjectPool Owner => _leasePool;
+    internal bool HasOwner => !ReferenceEquals(_leasePool, null);
+
+    internal void BindPool(nObjectPool pool)
+    {
+        _leasePool = pool;
+        poolKey = pool.poolKey;
+    }
+
     private bool _leaseActive;
     public ulong LeaseGeneration { get; private set; }
 
     internal void BeginLease(nObjectPool pool)
     {
-        _leasePool = pool;
+        BindPool(pool);
         _leaseActive = true;
         LeaseGeneration++;
     }
@@ -31,43 +38,37 @@ public class PoolableObject : TransformCacheBase
             RecoverSelf();
     }
 
+    /// <summary>Runtime pool key. Not a Unity instance ID and not persistent across sessions.</summary>
     public int poolKey { get; private set; }
 
     public void SetPoolKey(int key)
     {
+        // A legacy key can associate an unbound object, but cannot transfer a live lease.
         poolKey = key;
+    }
+
+    private nObjectPool RecoveryTarget()
+    {
+        if (this == null)
+            return null;
+        // Never treat a disposed/destroyed owner as an unbound scene object.
+        if (HasOwner)
+            return _leaseActive && _leasePool != null && !_leasePool.IsDisposed ? _leasePool : null;
+        return ObjectPoolManager.GetObjectPool(this);
     }
 
     public virtual void RecoverSelf()
     {
-        if (this == null || (poolKey != 0 && !_leaseActive))
-            return;
-
-        if (ObjectPoolManager.TryGetExistingObjectPool(this, out var pool))
-        {
+        var pool = RecoveryTarget();
+        if (pool != null)
             pool.Recovery(this);
-            return;
-        }
-
-        // Scene-authored objects have no pool key until their first recovery and retain
-        // the legacy create-on-recovery behavior. A non-zero key belongs to a pool that
-        // has already been torn down, so a delayed recovery must not recreate it.
-        if (poolKey == 0)
-            ObjectPoolManager.GetObjectPool(this)?.Recovery(this);
     }
+
     public virtual void RecoverSelf(float delay)
     {
-        if (this == null || (poolKey != 0 && !_leaseActive))
-            return;
-
-        if (ObjectPoolManager.TryGetExistingObjectPool(this, out var pool))
-        {
+        var pool = RecoveryTarget();
+        if (pool != null)
             pool.Recovery(this, delay);
-            return;
-        }
-
-        if (poolKey == 0)
-            ObjectPoolManager.GetObjectPool(this)?.Recovery(this, delay);
     }
 
     /// <summary>
